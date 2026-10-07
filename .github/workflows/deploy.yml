@@ -27,26 +27,19 @@ jobs:
             echo "US TIMES FRONTEND DEPLOYMENT"
             echo "================================="
 
-            # =================================
-            # FRONTEND DIRECTORY
-            # =================================
-
             cd /var/www/us-times/frontend
 
-            # =================================
-            # PULL LATEST CODE
-            # =================================
-
             echo "1. Pulling latest code..."
-
             git fetch origin
             git reset --hard origin/main
 
-            # =================================
-            # CREATE PRODUCTION ENV
-            # =================================
+            echo "2. Removing local development env files..."
+            rm -f .env.local
+            rm -f .env.development.local
+            rm -f .env.production.local
+            rm -f .env.test.local
 
-            echo "2. Creating production .env..."
+            echo "3. Creating production .env..."
 
             cat > .env <<EOF
             NEXT_PUBLIC_SITE_URL=https://us-times.founiq.com
@@ -59,11 +52,7 @@ jobs:
 
             echo ".env created successfully."
 
-            # =================================
-            # CHECK ENV
-            # =================================
-
-            echo "3. Checking frontend configuration..."
+            echo "4. Checking frontend configuration..."
 
             echo "NEXT_PUBLIC_SITE_URL:"
             grep "^NEXT_PUBLIC_SITE_URL=" .env
@@ -74,35 +63,69 @@ jobs:
             echo "API_INTERNAL_URL:"
             grep "^API_INTERNAL_URL=" .env
 
-            # =================================
-            # INSTALL DEPENDENCIES
-            # =================================
+            echo "5. Verifying local env files are removed..."
 
-            echo "4. Installing dependencies..."
+            if [ -f ".env.local" ]; then
+              echo "ERROR: .env.local still exists."
+              exit 1
+            fi
+
+            if [ -f ".env.production.local" ]; then
+              echo "ERROR: .env.production.local still exists."
+              exit 1
+            fi
+
+            echo "Production environment is clean."
+
+            echo "6. Checking backend API..."
+
+            API_STATUS=$(curl -s \
+              -o /tmp/us-times-home.json \
+              -w "%{http_code}" \
+              --max-time 15 \
+              http://127.0.0.1:5062/api/public/home || true)
+
+            echo "Backend /api/public/home HTTP status: $API_STATUS"
+
+            if [ "$API_STATUS" != "200" ]; then
+              echo "ERROR: Backend API returned HTTP $API_STATUS"
+              cat /tmp/us-times-home.json || true
+              exit 1
+            fi
+
+            echo "Backend API is working."
+
+            echo "7. Checking sitemap API..."
+
+            SITEMAP_STATUS=$(curl -s \
+              -o /tmp/us-times-sitemap.xml \
+              -w "%{http_code}" \
+              --max-time 15 \
+              http://127.0.0.1:5062/api/public/sitemap/news || true)
+
+            echo "Backend sitemap HTTP status: $SITEMAP_STATUS"
+
+            if [ "$SITEMAP_STATUS" != "200" ]; then
+              echo "ERROR: Backend sitemap returned HTTP $SITEMAP_STATUS"
+              cat /tmp/us-times-sitemap.xml || true
+              exit 1
+            fi
+
+            echo "Backend sitemap is working."
+
+            echo "8. Installing dependencies..."
 
             npm install
 
-            # =================================
-            # REMOVE OLD BUILD
-            # =================================
-
-            echo "5. Removing old Next.js build..."
+            echo "9. Removing old Next.js build..."
 
             rm -rf .next
 
-            # =================================
-            # BUILD FRONTEND
-            # =================================
-
-            echo "6. Building Next.js application..."
+            echo "10. Building Next.js application..."
 
             npm run build
 
-            # =================================
-            # CHECK BUILD
-            # =================================
-
-            echo "7. Checking production build..."
+            echo "11. Checking production build..."
 
             if [ ! -d ".next" ]; then
               echo "ERROR: .next directory was not created."
@@ -111,59 +134,55 @@ jobs:
 
             echo "Next.js production build created successfully."
 
-            # =================================
-            # PM2 START / RESTART
-            # =================================
-
-            echo "8. Starting frontend..."
+            echo "12. Starting frontend..."
 
             if pm2 describe us-times-frontend > /dev/null 2>&1
             then
-              echo "Existing PM2 process found."
-              pm2 restart us-times-frontend --update-env
-            else
-              echo "Creating PM2 process..."
+              echo "Existing us-times-frontend PM2 process found."
+              echo "Stopping old frontend process..."
 
-              pm2 start npm \
-                --name "us-times-frontend" \
-                -- start
+              pm2 delete us-times-frontend
             fi
 
-            # =================================
-            # SAVE PM2
-            # =================================
+            echo "Starting Next.js development server on port 3062..."
 
-            echo "9. Saving PM2..."
+            pm2 start npm \
+              --name "us-times-frontend" \
+              -- run dev -- --hostname 0.0.0.0 --port 3062
+
+            echo "Frontend PM2 process started."
+
+            echo "13. Saving PM2..."
 
             pm2 save
 
-            # =================================
-            # WAIT FOR STARTUP
-            # =================================
-
-            echo "10. Waiting for Next.js..."
+            echo "14. Waiting for Next.js to start..."
 
             sleep 8
 
-            # =================================
-            # PM2 CHECK
-            # =================================
-
-            echo "11. Checking PM2 process..."
+            echo "15. Checking PM2 process..."
 
             STATUS=$(pm2 jlist | node -e '
               let input = "";
+
               process.stdin.on("data", c => input += c);
+
               process.stdin.on("end", () => {
                 try {
                   const apps = JSON.parse(input);
-                  const app = apps.find(x => x.name === "us-times-frontend");
+
+                  const app = apps.find(
+                    x => x.name === "us-times-frontend"
+                  );
 
                   if (!app) {
                     process.exit(2);
                   }
 
-                  process.stdout.write(app.pm2_env.status || "");
+                  process.stdout.write(
+                    app.pm2_env.status || ""
+                  );
+
                 } catch {
                   process.exit(3);
                 }
@@ -176,51 +195,63 @@ jobs:
               echo "ERROR: us-times-frontend is not online."
 
               pm2 describe us-times-frontend || true
-              pm2 logs us-times-frontend --lines 50 --nostream || true
+
+              pm2 logs us-times-frontend \
+                --lines 50 \
+                --nostream || true
 
               exit 1
             fi
 
-            # =================================
-            # PORT CHECK
-            # =================================
+            echo "Frontend PM2 process is online."
 
-            echo "12. Checking port 3062..."
+            echo "16. Checking port 3062..."
 
             if command -v ss > /dev/null 2>&1
             then
-              ss -ltnp | grep ":3062" || true
+              if ss -ltnp | grep ":3062" > /dev/null 2>&1
+              then
+                echo "Port 3062 is listening."
+                ss -ltnp | grep ":3062"
+              else
+                echo "ERROR: Port 3062 is not listening."
+
+                pm2 logs us-times-frontend \
+                  --lines 50 \
+                  --nostream || true
+
+                exit 1
+              fi
             fi
 
-            # =================================
-            # FRONTEND PROCESS CHECK
-            # =================================
+            echo "17. Checking frontend locally..."
 
-            echo "13. Checking frontend process..."
+            FRONTEND_STATUS=$(curl -s \
+              -o /tmp/us-times-frontend.html \
+              -w "%{http_code}" \
+              --max-time 20 \
+              http://127.0.0.1:3062/ || true)
 
-            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
+            echo "Frontend local HTTP status: $FRONTEND_STATUS"
 
-            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
-              echo "ERROR: Frontend PID not found."
-              pm2 logs us-times-frontend --lines 50 --nostream || true
+            if [ "$FRONTEND_STATUS" != "200" ]; then
+              echo "ERROR: Frontend returned HTTP $FRONTEND_STATUS"
+
+              echo "Frontend logs:"
+              pm2 logs us-times-frontend \
+                --lines 50 \
+                --nostream || true
+
               exit 1
             fi
 
-            echo "Frontend PID: $PID"
+            echo "Frontend is responding successfully."
 
-            if ! kill -0 "$PID" 2>/dev/null; then
-              echo "ERROR: Frontend process is not running."
-              pm2 logs us-times-frontend --lines 50 --nostream || true
-              exit 1
-            fi
+            echo "18. Frontend logs..."
 
-            # =================================
-            # LOGS
-            # =================================
-
-            echo "14. Frontend logs..."
-
-            pm2 logs us-times-frontend --lines 30 --nostream
+            pm2 logs us-times-frontend \
+              --lines 30 \
+              --nostream || true
 
             echo "================================="
             echo "US TIMES FRONTEND DEPLOYMENT SUCCESSFUL"
