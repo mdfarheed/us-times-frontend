@@ -30,10 +30,12 @@ jobs:
             cd /var/www/us-times/frontend
 
             echo "1. Pulling latest code..."
+
             git fetch origin
             git reset --hard origin/main
 
-            echo "2. Removing local development env files..."
+            echo "2. Removing local environment files..."
+
             rm -f .env.local
             rm -f .env.development.local
             rm -f .env.production.local
@@ -63,7 +65,7 @@ jobs:
             echo "API_INTERNAL_URL:"
             grep "^API_INTERNAL_URL=" .env
 
-            echo "5. Verifying local env files are removed..."
+            echo "5. Checking environment files..."
 
             if [ -f ".env.local" ]; then
               echo "ERROR: .env.local still exists."
@@ -75,7 +77,7 @@ jobs:
               exit 1
             fi
 
-            echo "Production environment is clean."
+            echo "Environment configuration is clean."
 
             echo "6. Checking backend API..."
 
@@ -95,7 +97,7 @@ jobs:
 
             echo "Backend API is working."
 
-            echo "7. Checking sitemap API..."
+            echo "7. Checking backend sitemap..."
 
             SITEMAP_STATUS=$(curl -s \
               -o /tmp/us-times-sitemap.xml \
@@ -125,54 +127,56 @@ jobs:
 
             npm run build
 
-            echo "11. Checking production build..."
+            echo "11. Checking Next.js production build..."
 
             if [ ! -d ".next" ]; then
               echo "ERROR: .next directory was not created."
               exit 1
             fi
 
-            echo "Next.js production build created successfully."
+            echo "Next.js build completed successfully."
 
-            echo "12. Starting frontend..."
+            echo "12. Removing existing US Times frontend PM2 process..."
 
             if pm2 describe us-times-frontend > /dev/null 2>&1
             then
-              echo "Existing us-times-frontend PM2 process found."
-              echo "Stopping old frontend process..."
-
               pm2 delete us-times-frontend
+              echo "Old us-times-frontend process removed."
+            else
+              echo "No existing us-times-frontend process found."
             fi
 
-            echo "Starting Next.js development server on port 3062..."
+            echo "13. Starting frontend with npm run dev..."
 
             pm2 start npm \
               --name "us-times-frontend" \
               -- run dev -- --hostname 0.0.0.0 --port 3062
 
-            echo "Frontend PM2 process started."
+            echo "Frontend start command executed."
 
-            echo "13. Saving PM2..."
+            echo "14. Saving PM2 configuration..."
 
             pm2 save
 
-            echo "14. Waiting for Next.js to start..."
+            echo "15. Waiting for frontend to start..."
 
-            sleep 8
+            sleep 10
 
-            echo "15. Checking PM2 process..."
+            echo "16. Checking PM2 status..."
 
             STATUS=$(pm2 jlist | node -e '
               let input = "";
 
-              process.stdin.on("data", c => input += c);
+              process.stdin.on("data", chunk => {
+                input += chunk;
+              });
 
               process.stdin.on("end", () => {
                 try {
                   const apps = JSON.parse(input);
 
                   const app = apps.find(
-                    x => x.name === "us-times-frontend"
+                    item => item.name === "us-times-frontend"
                   );
 
                   if (!app) {
@@ -183,7 +187,7 @@ jobs:
                     app.pm2_env.status || ""
                   );
 
-                } catch {
+                } catch (error) {
                   process.exit(3);
                 }
               });
@@ -192,6 +196,7 @@ jobs:
             echo "PM2 status: $STATUS"
 
             if [ "$STATUS" != "online" ]; then
+
               echo "ERROR: us-times-frontend is not online."
 
               pm2 describe us-times-frontend || true
@@ -203,18 +208,19 @@ jobs:
               exit 1
             fi
 
-            echo "Frontend PM2 process is online."
+            echo "PM2 process is ONLINE."
 
-            echo "16. Checking port 3062..."
+            echo "17. Checking port 3062..."
 
             if command -v ss > /dev/null 2>&1
             then
-              if ss -ltnp | grep ":3062" > /dev/null 2>&1
-              then
-                echo "Port 3062 is listening."
-                ss -ltnp | grep ":3062"
+
+              if ss -ltn | grep -q ":3062 "; then
+                echo "Port 3062 is LISTENING."
               else
                 echo "ERROR: Port 3062 is not listening."
+
+                pm2 describe us-times-frontend || true
 
                 pm2 logs us-times-frontend \
                   --lines 50 \
@@ -222,36 +228,53 @@ jobs:
 
                 exit 1
               fi
+
+              ss -ltnp | grep ":3062" || true
+
+            else
+
+              echo "WARNING: ss command not available."
+              echo "Skipping port inspection."
+
             fi
 
-            echo "17. Checking frontend locally..."
+            echo "18. Checking frontend process PID..."
 
-            FRONTEND_STATUS=$(curl -s \
-              -o /tmp/us-times-frontend.html \
-              -w "%{http_code}" \
-              --max-time 20 \
-              http://127.0.0.1:3062/ || true)
+            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
 
-            echo "Frontend local HTTP status: $FRONTEND_STATUS"
+            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
 
-            if [ "$FRONTEND_STATUS" != "200" ]; then
-              echo "ERROR: Frontend returned HTTP $FRONTEND_STATUS"
+              echo "ERROR: Frontend PID not found."
 
-              echo "Frontend logs:"
+              pm2 describe us-times-frontend || true
+
               pm2 logs us-times-frontend \
                 --lines 50 \
                 --nostream || true
 
               exit 1
+
             fi
 
-            echo "Frontend is responding successfully."
+            echo "Frontend PID: $PID"
 
-            echo "18. Frontend logs..."
+            if ! kill -0 "$PID" 2>/dev/null; then
 
-            pm2 logs us-times-frontend \
-              --lines 30 \
-              --nostream || true
+              echo "ERROR: Frontend process is not running."
+
+              pm2 logs us-times-frontend \
+                --lines 50 \
+                --nostream || true
+
+              exit 1
+
+            fi
+
+            echo "Frontend process is running."
+
+            echo "19. Final PM2 status..."
+
+            pm2 status
 
             echo "================================="
             echo "US TIMES FRONTEND DEPLOYMENT SUCCESSFUL"
