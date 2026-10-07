@@ -1,0 +1,227 @@
+name: Deploy US Times Frontend
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy US Times Frontend
+        uses: appleboy/ssh-action@master
+
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          password: ${{ secrets.PASSWORD }}
+          port: 22
+          command_timeout: 15m
+
+          script: |
+            set -e
+
+            echo "================================="
+            echo "US TIMES FRONTEND DEPLOYMENT"
+            echo "================================="
+
+            # =================================
+            # FRONTEND DIRECTORY
+            # =================================
+
+            cd /var/www/us-times/frontend
+
+            # =================================
+            # PULL LATEST CODE
+            # =================================
+
+            echo "1. Pulling latest code..."
+
+            git fetch origin
+            git reset --hard origin/main
+
+            # =================================
+            # CREATE PRODUCTION ENV
+            # =================================
+
+            echo "2. Creating production .env..."
+
+            cat > .env <<EOF
+            NEXT_PUBLIC_SITE_URL=https://us-times.founiq.com
+            NEXT_PUBLIC_API_URL=https://api-us-times.founiq.com
+            API_INTERNAL_URL=http://127.0.0.1:5062
+            REVALIDATE_SECRET=${{ secrets.REVALIDATE_SECRET }}
+            EOF
+
+            chmod 600 .env
+
+            echo ".env created successfully."
+
+            # =================================
+            # CHECK ENV
+            # =================================
+
+            echo "3. Checking frontend configuration..."
+
+            echo "NEXT_PUBLIC_SITE_URL:"
+            grep "^NEXT_PUBLIC_SITE_URL=" .env
+
+            echo "NEXT_PUBLIC_API_URL:"
+            grep "^NEXT_PUBLIC_API_URL=" .env
+
+            echo "API_INTERNAL_URL:"
+            grep "^API_INTERNAL_URL=" .env
+
+            # =================================
+            # INSTALL DEPENDENCIES
+            # =================================
+
+            echo "4. Installing dependencies..."
+
+            npm install
+
+            # =================================
+            # REMOVE OLD BUILD
+            # =================================
+
+            echo "5. Removing old Next.js build..."
+
+            rm -rf .next
+
+            # =================================
+            # BUILD FRONTEND
+            # =================================
+
+            echo "6. Building Next.js application..."
+
+            npm run build
+
+            # =================================
+            # CHECK BUILD
+            # =================================
+
+            echo "7. Checking production build..."
+
+            if [ ! -d ".next" ]; then
+              echo "ERROR: .next directory was not created."
+              exit 1
+            fi
+
+            echo "Next.js production build created successfully."
+
+            # =================================
+            # PM2 START / RESTART
+            # =================================
+
+            echo "8. Starting frontend..."
+
+            if pm2 describe us-times-frontend > /dev/null 2>&1
+            then
+              echo "Existing PM2 process found."
+              pm2 restart us-times-frontend --update-env
+            else
+              echo "Creating PM2 process..."
+
+              pm2 start npm \
+                --name "us-times-frontend" \
+                -- start
+            fi
+
+            # =================================
+            # SAVE PM2
+            # =================================
+
+            echo "9. Saving PM2..."
+
+            pm2 save
+
+            # =================================
+            # WAIT FOR STARTUP
+            # =================================
+
+            echo "10. Waiting for Next.js..."
+
+            sleep 8
+
+            # =================================
+            # PM2 CHECK
+            # =================================
+
+            echo "11. Checking PM2 process..."
+
+            STATUS=$(pm2 jlist | node -e '
+              let input = "";
+              process.stdin.on("data", c => input += c);
+              process.stdin.on("end", () => {
+                try {
+                  const apps = JSON.parse(input);
+                  const app = apps.find(x => x.name === "us-times-frontend");
+
+                  if (!app) {
+                    process.exit(2);
+                  }
+
+                  process.stdout.write(app.pm2_env.status || "");
+                } catch {
+                  process.exit(3);
+                }
+              });
+            ')
+
+            echo "PM2 status: $STATUS"
+
+            if [ "$STATUS" != "online" ]; then
+              echo "ERROR: us-times-frontend is not online."
+
+              pm2 describe us-times-frontend || true
+              pm2 logs us-times-frontend --lines 50 --nostream || true
+
+              exit 1
+            fi
+
+            # =================================
+            # PORT CHECK
+            # =================================
+
+            echo "12. Checking port 3062..."
+
+            if command -v ss > /dev/null 2>&1
+            then
+              ss -ltnp | grep ":3062" || true
+            fi
+
+            # =================================
+            # FRONTEND PROCESS CHECK
+            # =================================
+
+            echo "13. Checking frontend process..."
+
+            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
+
+            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
+              echo "ERROR: Frontend PID not found."
+              pm2 logs us-times-frontend --lines 50 --nostream || true
+              exit 1
+            fi
+
+            echo "Frontend PID: $PID"
+
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "ERROR: Frontend process is not running."
+              pm2 logs us-times-frontend --lines 50 --nostream || true
+              exit 1
+            fi
+
+            # =================================
+            # LOGS
+            # =================================
+
+            echo "14. Frontend logs..."
+
+            pm2 logs us-times-frontend --lines 30 --nostream
+
+            echo "================================="
+            echo "US TIMES FRONTEND DEPLOYMENT SUCCESSFUL"
+            echo "================================="
