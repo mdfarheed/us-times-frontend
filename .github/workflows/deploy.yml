@@ -123,7 +123,7 @@ jobs:
 
             rm -rf .next
 
-            echo "10. Building Next.js application..."
+            echo "10. Building Next.js production application..."
 
             npm run build
 
@@ -134,33 +134,34 @@ jobs:
               exit 1
             fi
 
-            echo "Next.js build completed successfully."
+            echo "Next.js production build created successfully."
 
             echo "12. Removing existing US Times frontend PM2 process..."
 
             if pm2 describe us-times-frontend > /dev/null 2>&1
             then
+              echo "Existing us-times-frontend process found."
               pm2 delete us-times-frontend
               echo "Old us-times-frontend process removed."
             else
               echo "No existing us-times-frontend process found."
             fi
 
-            echo "13. Starting frontend with npm run dev..."
+            echo "13. Starting Next.js production server..."
 
             pm2 start npm \
               --name "us-times-frontend" \
-              -- run dev -- --hostname 0.0.0.0 --port 3062
+              -- run start -- -p 3062 -H 0.0.0.0
 
-            echo "Frontend start command executed."
+            echo "Next.js production server start command executed."
 
             echo "14. Saving PM2 configuration..."
 
             pm2 save
 
-            echo "15. Waiting for frontend to start..."
+            echo "15. Waiting for Next.js production server..."
 
-            sleep 10
+            sleep 8
 
             echo "16. Checking PM2 status..."
 
@@ -196,7 +197,6 @@ jobs:
             echo "PM2 status: $STATUS"
 
             if [ "$STATUS" != "online" ]; then
-
               echo "ERROR: us-times-frontend is not online."
 
               pm2 describe us-times-frontend || true
@@ -214,9 +214,9 @@ jobs:
 
             if command -v ss > /dev/null 2>&1
             then
-
               if ss -ltn | grep -q ":3062 "; then
                 echo "Port 3062 is LISTENING."
+                ss -ltnp | grep ":3062" || true
               else
                 echo "ERROR: Port 3062 is not listening."
 
@@ -228,38 +228,49 @@ jobs:
 
                 exit 1
               fi
-
-              ss -ltnp | grep ":3062" || true
-
             else
-
               echo "WARNING: ss command not available."
-              echo "Skipping port inspection."
-
             fi
 
-            echo "18. Checking frontend process PID..."
+            echo "18. Checking frontend HTTP response..."
 
-            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
+            FRONTEND_STATUS=$(curl -s \
+              -o /tmp/us-times-frontend.html \
+              -w "%{http_code}" \
+              --max-time 30 \
+              http://127.0.0.1:3062/ || true)
 
-            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
+            echo "Frontend HTTP status: $FRONTEND_STATUS"
 
-              echo "ERROR: Frontend PID not found."
+            if [ "$FRONTEND_STATUS" != "200" ]; then
+              echo "ERROR: Frontend returned HTTP $FRONTEND_STATUS"
 
-              pm2 describe us-times-frontend || true
+              echo "Recent frontend logs:"
 
               pm2 logs us-times-frontend \
                 --lines 50 \
                 --nostream || true
 
               exit 1
+            fi
 
+            echo "Frontend HTTP response is OK."
+
+            echo "19. Checking frontend process PID..."
+
+            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
+
+            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
+              echo "ERROR: Frontend PID not found."
+
+              pm2 describe us-times-frontend || true
+
+              exit 1
             fi
 
             echo "Frontend PID: $PID"
 
             if ! kill -0 "$PID" 2>/dev/null; then
-
               echo "ERROR: Frontend process is not running."
 
               pm2 logs us-times-frontend \
@@ -267,12 +278,11 @@ jobs:
                 --nostream || true
 
               exit 1
-
             fi
 
             echo "Frontend process is running."
 
-            echo "19. Final PM2 status..."
+            echo "20. Final PM2 status..."
 
             pm2 status
 
