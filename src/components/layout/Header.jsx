@@ -30,7 +30,7 @@ function Masthead({ settings }) {
         aria-label={`${settings.siteName} home`}
       >
         <span className="block font-serif text-[30px] font-extrabold leading-none tracking-tight sm:text-5xl lg:text-[64px]">
-          {settings.siteName || 'US Times'}
+          {settings.siteName || 'The Biz Frontier'}
         </span>
 
         <span className="mt-1 hidden font-mono text-[10px] uppercase tracking-[0.35em] text-muted sm:block">

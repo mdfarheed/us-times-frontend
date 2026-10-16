@@ -40,7 +40,7 @@ export default function AdminLayout({ children }) {
       <Toaster />
       <aside className="border-b border-hairline bg-card lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r" data-testid="admin-sidebar">
         <div className="flex items-center justify-between px-5 py-5">
-          <Link href="/admin/dashboard" className="font-serif text-2xl font-extrabold">US Times <span className="align-top font-mono text-[9px] tracking-widest text-accent">CMS</span></Link>
+          <Link href="/admin/dashboard" className="font-serif text-2xl font-extrabold">The Biz Frontier <span className="align-top font-mono text-[9px] tracking-widest text-accent">CMS</span></Link>
           <ThemeToggle />
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible">

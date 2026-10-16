@@ -14,7 +14,7 @@ export default async function NotFound() {
         <h1 className="mt-3 font-serif text-4xl font-bold sm:text-5xl lg:text-6xl">This page has moved or no longer exists.</h1>
         <p className="mt-4 max-w-xl text-ink2">The story you were looking for may have been updated or removed. Try searching, or catch up on the latest headlines below.</p>
         <form action="/search" className="mt-8 flex max-w-lg gap-2" role="search">
-          <input name="q" className="input" placeholder="Search US Times" aria-label="Search" data-testid="not-found-search-input" />
+          <input name="q" className="input" placeholder="Search The Biz Frontier" aria-label="Search" data-testid="not-found-search-input" />
           <button className="btn-dark" type="submit">Search</button>
         </form>
         <Link href="/" className="mt-6 inline-block text-sm font-semibold text-accent" data-testid="not-found-home-link">← Back to homepage</Link>

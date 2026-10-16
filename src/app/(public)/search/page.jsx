@@ -9,7 +9,7 @@ export default async function SearchPage({ searchParams }) {
   const header = (
     <>
       <p className="kicker">Search</p>
-      <h1 className="mt-2 font-serif text-4xl font-extrabold sm:text-5xl">{q ? <>Results for “{q}”</> : 'Search US Times'}</h1>
+      <h1 className="mt-2 font-serif text-4xl font-extrabold sm:text-5xl">{q ? <>Results for “{q}”</> : 'Search The Biz Frontier'}</h1>
       <form action="/search" role="search" className="mt-6 flex max-w-2xl gap-2">
         <input name="q" defaultValue={q} className="input !py-3 !text-base" placeholder="Search news, topics, people…" aria-label="Search query" autoFocus data-testid="search-input" />
         <button type="submit" className="btn-dark !px-6" data-testid="search-submit">Search</button>

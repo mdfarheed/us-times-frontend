@@ -74,7 +74,7 @@ export default async function HomePage() {
       {data.breaking.length > 0 && <BreakingTicker posts={data.breaking} />}
       <div className="container-x pt-8" data-testid="home-page">
         <JsonLd data={data.schema} />
-        <h1 className="sr-only">US Times — Latest news, analysis and opinion</h1>
+        <h1 className="sr-only">The Biz Frontier — Latest news, analysis and opinion</h1>
         <Hero featured={data.featured} latest={data.latest} />
         <div className="py-8"><AdSlot size="leaderboard" /></div>
         <Trending posts={data.trending} />

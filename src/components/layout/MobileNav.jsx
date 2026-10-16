@@ -102,7 +102,7 @@ export default function MobileNav({ tree = [] }) {
             onClick={closeMenu}
             className="font-serif text-2xl font-extrabold tracking-tight"
           >
-            US Times
+            The Biz Frontier
           </Link>
 
           <button

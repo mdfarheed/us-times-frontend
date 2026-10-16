@@ -9,7 +9,7 @@ const mono = JetBrains_Mono({ subsets: ['latin'], weight: ['500', '700'], variab
 
 export const metadata = {
   metadataBase: new URL(SITE_URL || 'http://localhost:3000'),
-  title: { default: 'US Times', template: '%s | US Times' },
+  title: { default: 'The Biz Frontier', template: '%s | The Biz Frontier' },
   formatDetection: { telephone: false },
 };
 

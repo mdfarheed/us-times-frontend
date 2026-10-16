@@ -7,7 +7,7 @@ export default function Footer({ tree = [], settings = {} }) {
       <div className="container-x py-14">
         <div className="flex flex-col justify-between gap-6 border-b border-white/10 pb-10 md:flex-row md:items-end">
           <div>
-            <p className="font-serif text-4xl font-extrabold text-white">{settings.siteName || 'US Times'}</p>
+            <p className="font-serif text-4xl font-extrabold text-white">{settings.siteName || 'The Biz Frontier'}</p>
             <p className="mt-2 max-w-md text-sm text-zinc-400">{settings.tagline}</p>
           </div>
           <form action="/search" role="search" className="flex w-full max-w-sm gap-2">
