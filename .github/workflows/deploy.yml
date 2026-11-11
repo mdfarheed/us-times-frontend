@@ -18,7 +18,7 @@ jobs:
           username: ${{ secrets.USERNAME }}
           password: ${{ secrets.PASSWORD }}
           port: 22
-          command_timeout: 15m
+          command_timeout: 30m
 
           script: |
             set -e
@@ -120,7 +120,31 @@ jobs:
 
             echo "10. Building Next.js production application..."
 
+            echo "Server memory before build:"
+            free -h
+            
+            echo "Available CPU cores:"
+            nproc
+            
+            echo "Starting production build..."
+            
+            BUILD_START=$(date +%s)
+            
             npm run build
+            
+            BUILD_END=$(date +%s)
+            BUILD_DURATION=$((BUILD_END - BUILD_START))
+            
+            echo "Build completed in ${BUILD_DURATION} seconds."
+            
+            echo "11. Checking Next.js production build..."
+            
+            if [ ! -d ".next" ]; then
+              echo "ERROR: .next directory was not created."
+              exit 1
+            fi
+            
+            echo "Next.js production build created successfully."
 
             echo "11. Checking Next.js production build..."
 
