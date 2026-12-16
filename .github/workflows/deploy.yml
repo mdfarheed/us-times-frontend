@@ -1,3 +1,4 @@
+
 name: Deploy The Biz Frontier Frontend
 
 on:
@@ -76,39 +77,90 @@ jobs:
 
             echo "6. Checking backend API..."
 
-            API_STATUS=$(curl -s \
-              -o /tmp/the-biz-frontier-home.json \
-              -w "%{http_code}" \
-              --max-time 15 \
-              http://127.0.0.1:5062/api/public/home || true)
+            API_URL="http://127.0.0.1:5062/api/public/home"
+            API_STATUS="000"
 
-            echo "Backend /api/public/home HTTP status: $API_STATUS"
+            for attempt in $(seq 1 12); do
+
+              echo "Backend API attempt: $attempt/12"
+
+              API_STATUS=$(curl -s \
+                -o /tmp/the-biz-frontier-home.json \
+                -w "%{http_code}" \
+                --connect-timeout 5 \
+                --max-time 20 \
+                "$API_URL" || true)
+
+              echo "Backend API HTTP status: $API_STATUS"
+
+              if [ "$API_STATUS" = "200" ]; then
+                echo "Backend API is working."
+                break
+              fi
+
+              if [ "$attempt" -lt 12 ]; then
+                echo "Backend not ready. Retrying in 5 seconds..."
+                sleep 5
+              fi
+
+            done
 
             if [ "$API_STATUS" != "200" ]; then
-              echo "ERROR: Backend API returned HTTP $API_STATUS"
-              cat /tmp/the-biz-frontier-home.json || true
-              exit 1
-            fi
 
-            echo "Backend API is working."
+              echo "ERROR: Backend API is unavailable."
+
+              echo "Checking port 5062..."
+              ss -ltnp | grep 5062 || true
+
+              echo "Checking backend PM2..."
+              pm2 describe us-times-backend || true
+
+              echo "Backend logs..."
+              pm2 logs us-times-backend --lines 80 --nostream || true
+
+              exit 1
+
+            fi
 
             echo "7. Checking backend sitemap..."
 
-            SITEMAP_STATUS=$(curl -s \
-              -o /tmp/the-biz-frontier-sitemap.xml \
-              -w "%{http_code}" \
-              --max-time 15 \
-              http://127.0.0.1:5062/api/public/sitemap/news || true)
+            SITEMAP_URL="http://127.0.0.1:5062/api/public/sitemap/news"
+            SITEMAP_STATUS="000"
 
-            echo "Backend sitemap HTTP status: $SITEMAP_STATUS"
+            for attempt in $(seq 1 12); do
+
+              echo "Sitemap attempt: $attempt/12"
+
+              SITEMAP_STATUS=$(curl -s \
+                -o /tmp/the-biz-frontier-sitemap.xml \
+                -w "%{http_code}" \
+                --connect-timeout 5 \
+                --max-time 20 \
+                "$SITEMAP_URL" || true)
+
+              echo "Sitemap HTTP status: $SITEMAP_STATUS"
+
+              if [ "$SITEMAP_STATUS" = "200" ]; then
+                echo "Backend sitemap is working."
+                break
+              fi
+
+              if [ "$attempt" -lt 12 ]; then
+                echo "Sitemap not ready. Retrying in 5 seconds..."
+                sleep 5
+              fi
+
+            done
 
             if [ "$SITEMAP_STATUS" != "200" ]; then
-              echo "ERROR: Backend sitemap returned HTTP $SITEMAP_STATUS"
-              cat /tmp/the-biz-frontier-sitemap.xml || true
-              exit 1
-            fi
 
-            echo "Backend sitemap is working."
+              echo "ERROR: Backend sitemap is unavailable."
+
+              pm2 logs us-times-backend --lines 80 --nostream || true
+
+              exit 1
+
+            fi
 
             echo "8. Installing dependencies..."
 
@@ -122,29 +174,20 @@ jobs:
 
             echo "Server memory before build:"
             free -h
-            
+
             echo "Available CPU cores:"
             nproc
-            
+
             echo "Starting production build..."
-            
+
             BUILD_START=$(date +%s)
-            
+
             npm run build
-            
+
             BUILD_END=$(date +%s)
             BUILD_DURATION=$((BUILD_END - BUILD_START))
-            
+
             echo "Build completed in ${BUILD_DURATION} seconds."
-            
-            echo "11. Checking Next.js production build..."
-            
-            if [ ! -d ".next" ]; then
-              echo "ERROR: .next directory was not created."
-              exit 1
-            fi
-            
-            echo "Next.js production build created successfully."
 
             echo "11. Checking Next.js production build..."
 
@@ -188,6 +231,7 @@ jobs:
               process.stdin.on("end", () => {
                 try {
                   const apps = JSON.parse(input);
+
                   const app = apps.find(
                     item => item.name === "us-times-frontend"
                   );
@@ -225,13 +269,29 @@ jobs:
 
             echo "18. Checking frontend HTTP response..."
 
-            FRONTEND_STATUS=$(curl -s \
-              -o /tmp/the-biz-frontier-frontend.html \
-              -w "%{http_code}" \
-              --max-time 30 \
-              http://127.0.0.1:3062/ || true)
+            FRONTEND_STATUS="000"
 
-            echo "Frontend HTTP status: $FRONTEND_STATUS"
+            for attempt in $(seq 1 6); do
+
+              FRONTEND_STATUS=$(curl -s \
+                -o /tmp/the-biz-frontier-frontend.html \
+                -w "%{http_code}" \
+                --connect-timeout 5 \
+                --max-time 30 \
+                http://127.0.0.1:3062/ || true)
+
+              echo "Frontend HTTP status: $FRONTEND_STATUS"
+
+              if [ "$FRONTEND_STATUS" = "200" ]; then
+                break
+              fi
+
+              if [ "$attempt" -lt 6 ]; then
+                echo "Frontend not ready. Retrying..."
+                sleep 5
+              fi
+
+            done
 
             if [ "$FRONTEND_STATUS" != "200" ]; then
               echo "ERROR: Frontend returned HTTP $FRONTEND_STATUS"
