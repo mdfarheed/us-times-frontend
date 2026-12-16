@@ -6,44 +6,59 @@ on:
     branches:
       - main
 
+  workflow_dispatch:
+
+concurrency:
+  group: the-biz-frontier-frontend
+  cancel-in-progress: false
+
 jobs:
   deploy:
+    name: Build and Deploy Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
-      - name: Deploy The Biz Frontier Frontend
-        uses: appleboy/ssh-action@master
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
+      - name: Deploy on VPS
+        uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           password: ${{ secrets.PASSWORD }}
           port: 22
-          command_timeout: 30m
+          command_timeout: 35m
 
           script: |
-            set -e
+            set -Eeuo pipefail
 
-            echo "================================="
-            echo "THE BIZ FRONTIER FRONTEND DEPLOYMENT"
-            echo "================================="
+            APP_DIR="/var/www/the-biz-frontier/frontend"
+            APP_NAME="us-times-frontend"
+            APP_PORT="3062"
+            RELEASE_ID="$(date +%Y%m%d%H%M%S)"
+            RELEASE_DIR="$APP_DIR/releases/$RELEASE_ID"
 
-            cd /var/www/the-biz-frontier/frontend
+            echo "Starting The Biz Frontier deployment"
 
-            echo "1. Pulling latest code..."
+            # Verify project directory
+            test -d "$APP_DIR"
+            cd "$APP_DIR"
 
-            git fetch origin
-            git reset --hard origin/main
+            # Verify expected project files
+            test -f package.json
+            test -f package-lock.json
 
-            echo "2. Removing local environment files..."
+            # Create isolated release directory
+            mkdir -p "$RELEASE_DIR"
 
-            rm -f .env.local
-            rm -f .env.development.local
-            rm -f .env.production.local
-            rm -f .env.test.local
+            # Copy tracked source into release directory
+            git archive origin/main | tar -x -C "$RELEASE_DIR"
 
-            echo "3. Creating production .env..."
+            cd "$RELEASE_DIR"
 
+            # Create production environment
             cat > .env <<EOF
             NEXT_PUBLIC_SITE_URL=https://thebizfrontier.com
             NEXT_PUBLIC_API_URL=https://api.thebizfrontier.com
@@ -53,274 +68,74 @@ jobs:
 
             chmod 600 .env
 
-            echo ".env created successfully."
+            # Install exact dependencies
+            npm ci
 
-            echo "4. Checking frontend configuration..."
-
-            grep "^NEXT_PUBLIC_SITE_URL=" .env
-            grep "^NEXT_PUBLIC_API_URL=" .env
-            grep "^API_INTERNAL_URL=" .env
-
-            echo "5. Checking environment files..."
-
-            if [ -f ".env.local" ]; then
-              echo "ERROR: .env.local still exists."
-              exit 1
-            fi
-
-            if [ -f ".env.production.local" ]; then
-              echo "ERROR: .env.production.local still exists."
-              exit 1
-            fi
-
-            echo "Environment configuration is clean."
-
-            echo "6. Checking backend API..."
-
-            API_URL="http://127.0.0.1:5062/api/public/home"
-            API_STATUS="000"
-
-            for attempt in $(seq 1 12); do
-
-              echo "Backend API attempt: $attempt/12"
-
-              API_STATUS=$(curl -s \
-                -o /tmp/the-biz-frontier-home.json \
-                -w "%{http_code}" \
-                --connect-timeout 5 \
-                --max-time 20 \
-                "$API_URL" || true)
-
-              echo "Backend API HTTP status: $API_STATUS"
-
-              if [ "$API_STATUS" = "200" ]; then
-                echo "Backend API is working."
-                break
-              fi
-
-              if [ "$attempt" -lt 12 ]; then
-                echo "Backend not ready. Retrying in 5 seconds..."
-                sleep 5
-              fi
-
-            done
-
-            if [ "$API_STATUS" != "200" ]; then
-
-              echo "ERROR: Backend API is unavailable."
-
-              echo "Checking port 5062..."
-              ss -ltnp | grep 5062 || true
-
-              echo "Checking backend PM2..."
-              pm2 describe us-times-backend || true
-
-              echo "Backend logs..."
-              pm2 logs us-times-backend --lines 80 --nostream || true
-
-              exit 1
-
-            fi
-
-            echo "7. Checking backend sitemap..."
-
-            SITEMAP_URL="http://127.0.0.1:5062/api/public/sitemap/news"
-            SITEMAP_STATUS="000"
-
-            for attempt in $(seq 1 12); do
-
-              echo "Sitemap attempt: $attempt/12"
-
-              SITEMAP_STATUS=$(curl -s \
-                -o /tmp/the-biz-frontier-sitemap.xml \
-                -w "%{http_code}" \
-                --connect-timeout 5 \
-                --max-time 20 \
-                "$SITEMAP_URL" || true)
-
-              echo "Sitemap HTTP status: $SITEMAP_STATUS"
-
-              if [ "$SITEMAP_STATUS" = "200" ]; then
-                echo "Backend sitemap is working."
-                break
-              fi
-
-              if [ "$attempt" -lt 12 ]; then
-                echo "Sitemap not ready. Retrying in 5 seconds..."
-                sleep 5
-              fi
-
-            done
-
-            if [ "$SITEMAP_STATUS" != "200" ]; then
-
-              echo "ERROR: Backend sitemap is unavailable."
-
-              pm2 logs us-times-backend --lines 80 --nostream || true
-
-              exit 1
-
-            fi
-
-            echo "8. Installing dependencies..."
-
-            npm install
-
-            echo "9. Removing old Next.js build..."
-
-            rm -rf .next
-
-            echo "10. Building Next.js production application..."
-
-            echo "Server memory before build:"
-            free -h
-
-            echo "Available CPU cores:"
-            nproc
-
-            echo "Starting production build..."
-
-            BUILD_START=$(date +%s)
-
+            # Production build
             npm run build
 
-            BUILD_END=$(date +%s)
-            BUILD_DURATION=$((BUILD_END - BUILD_START))
+            # Verify build output
+            test -s .next/BUILD_ID
+            test -d .next/static
 
-            echo "Build completed in ${BUILD_DURATION} seconds."
+            echo "Build verification successful"
 
-            echo "11. Checking Next.js production build..."
-
-            if [ ! -d ".next" ]; then
-              echo "ERROR: .next directory was not created."
-              exit 1
+            # Preserve previous deployment
+            PREVIOUS_RELEASE=""
+            if [ -L "$APP_DIR/current" ]; then
+              PREVIOUS_RELEASE="$(readlink -f "$APP_DIR/current")"
             fi
 
-            echo "Next.js production build created successfully."
+            # Activate new release
+            ln -sfn "$RELEASE_DIR" "$APP_DIR/current-new"
+            mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
 
-            echo "12. Removing existing frontend PM2 process..."
+            cd "$APP_DIR/current"
 
-            if pm2 describe us-times-frontend > /dev/null 2>&1
-            then
-              pm2 delete us-times-frontend
+            # Restart only this project's PM2 process
+            if pm2 describe "$APP_NAME" >/dev/null 2>&1; then
+              pm2 delete "$APP_NAME"
             fi
-
-            echo "13. Starting Next.js production server..."
 
             pm2 start npm \
-              --name "us-times-frontend" \
-              -- run start -- -p 3062 -H 0.0.0.0
-
-            echo "14. Saving PM2 configuration..."
+              --name "$APP_NAME" \
+              --cwd "$APP_DIR/current" \
+              -- run start -- -p "$APP_PORT" -H 0.0.0.0
 
             pm2 save
 
-            echo "15. Waiting for Next.js production server..."
+            # Health check
+            SUCCESS=0
 
-            sleep 8
-
-            echo "16. Checking PM2 status..."
-
-            STATUS=$(pm2 jlist | node -e '
-              let input = "";
-
-              process.stdin.on("data", chunk => {
-                input += chunk;
-              });
-
-              process.stdin.on("end", () => {
-                try {
-                  const apps = JSON.parse(input);
-
-                  const app = apps.find(
-                    item => item.name === "us-times-frontend"
-                  );
-
-                  if (!app) process.exit(2);
-
-                  process.stdout.write(app.pm2_env.status || "");
-                } catch (error) {
-                  process.exit(3);
-                }
-              });
-            ')
-
-            echo "PM2 status: $STATUS"
-
-            if [ "$STATUS" != "online" ]; then
-              echo "ERROR: Frontend is not online."
-              pm2 describe us-times-frontend || true
-              pm2 logs us-times-frontend --lines 50 --nostream || true
-              exit 1
-            fi
-
-            echo "17. Checking port 3062..."
-
-            if command -v ss > /dev/null 2>&1
-            then
-              if ss -ltn | grep -q ":3062 "; then
-                ss -ltnp | grep ":3062" || true
-              else
-                echo "ERROR: Port 3062 is not listening."
-                pm2 logs us-times-frontend --lines 50 --nostream || true
-                exit 1
-              fi
-            fi
-
-            echo "18. Checking frontend HTTP response..."
-
-            FRONTEND_STATUS="000"
-
-            for attempt in $(seq 1 6); do
-
-              FRONTEND_STATUS=$(curl -s \
-                -o /tmp/the-biz-frontier-frontend.html \
-                -w "%{http_code}" \
-                --connect-timeout 5 \
-                --max-time 30 \
-                http://127.0.0.1:3062/ || true)
-
-              echo "Frontend HTTP status: $FRONTEND_STATUS"
-
-              if [ "$FRONTEND_STATUS" = "200" ]; then
+            for i in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:$APP_PORT/" >/dev/null; then
+                SUCCESS=1
                 break
               fi
-
-              if [ "$attempt" -lt 6 ]; then
-                echo "Frontend not ready. Retrying..."
-                sleep 5
-              fi
-
+              sleep 3
             done
 
-            if [ "$FRONTEND_STATUS" != "200" ]; then
-              echo "ERROR: Frontend returned HTTP $FRONTEND_STATUS"
-              pm2 logs us-times-frontend --lines 50 --nostream || true
+            # Rollback if health check fails
+            if [ "$SUCCESS" -ne 1 ]; then
+              echo "Deployment health check failed"
+
+              pm2 delete "$APP_NAME" || true
+
+              if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
+                ln -sfn "$PREVIOUS_RELEASE" "$APP_DIR/current-new"
+                mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
+
+                pm2 start npm \
+                  --name "$APP_NAME" \
+                  --cwd "$APP_DIR/current" \
+                  -- run start -- -p "$APP_PORT" -H 0.0.0.0
+
+                pm2 save
+              fi
+
               exit 1
             fi
 
-            echo "19. Checking frontend PID..."
-
-            PID=$(pm2 pid us-times-frontend | tr -d '[:space:]')
-
-            if [ -z "$PID" ] || [ "$PID" = "0" ]; then
-              echo "ERROR: Frontend PID not found."
-              pm2 describe us-times-frontend || true
-              exit 1
-            fi
-
-            if ! kill -0 "$PID" 2>/dev/null; then
-              echo "ERROR: Frontend process is not running."
-              pm2 logs us-times-frontend --lines 50 --nostream || true
-              exit 1
-            fi
-
-            echo "Frontend PID: $PID"
-
-            echo "20. Final PM2 status..."
-
-            pm2 status
-
-            echo "================================="
-            echo "THE BIZ FRONTIER FRONTEND DEPLOYMENT SUCCESSFUL"
-            echo "================================="
+            echo "Deployment successful"
+            echo "Website: https://thebizfrontier.com"
+            echo "Release: $RELEASE_ID"
