@@ -18,11 +18,72 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
+    env:
+      APP_DIR: /var/www/the-biz-frontier/frontend
+      APP_NAME: us-times-frontend
+      APP_PORT: "3062"
+      RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+
     steps:
+      # 1. Checkout latest GitHub code
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Deploy on VPS
+      # 2. Verify project files
+      - name: Verify frontend files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f package.json
+          test -f package-lock.json
+
+          echo "Frontend source verification successful"
+
+      # 3. Prepare release directory on VPS
+      - name: Prepare VPS release directory
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          password: ${{ secrets.PASSWORD }}
+          port: 22
+          command_timeout: 2m
+
+          script: |
+            set -Eeuo pipefail
+
+            APP_DIR="/var/www/the-biz-frontier/frontend"
+            RELEASE_ID="${{ env.RELEASE_ID }}"
+            RELEASE_DIR="$APP_DIR/releases/$RELEASE_ID"
+
+            echo "Preparing release directory..."
+
+            mkdir -p "$APP_DIR/releases"
+            mkdir -p "$RELEASE_DIR"
+
+            echo "Release directory ready: $RELEASE_DIR"
+
+      # 4. Upload latest frontend source to VPS
+      - name: Upload frontend files
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          password: ${{ secrets.PASSWORD }}
+          port: 22
+          command_timeout: 10m
+          source: "./"
+          target: "/var/www/the-biz-frontier/frontend/releases/${{ env.RELEASE_ID }}"
+          overwrite: true
+          rm: false
+          strip_components: 0
+          exclude: ".git/**,node_modules/**,.next/**,.env,.env.*"
+
+      # 5. Install, build and deploy
+      - name: Build and activate frontend
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.HOST }}
@@ -40,45 +101,22 @@ jobs:
             APP_NAME="us-times-frontend"
             APP_PORT="3062"
 
-            RELEASE_ID="$(date +%Y%m%d%H%M%S)"
+            RELEASE_ID="${{ env.RELEASE_ID }}"
             RELEASE_DIR="$APP_DIR/releases/$RELEASE_ID"
 
             echo "======================================"
             echo "Starting The Biz Frontier Deployment"
             echo "======================================"
 
-            # 1. Verify application directory
-            test -d "$APP_DIR"
-            cd "$APP_DIR"
-
-            # 2. Verify Git repository
-            git rev-parse --is-inside-work-tree
-
-            # 3. Fetch latest source from GitHub
-            echo "Fetching latest source..."
-
-            git fetch origin main
-
-            git rev-parse --verify origin/main
-
-            # 4. Verify required project files
-            git cat-file -e origin/main:package.json
-            git cat-file -e origin/main:package-lock.json
-
-            # 5. Create isolated release directory
-            mkdir -p "$APP_DIR/releases"
-            mkdir -p "$RELEASE_DIR"
-
-            # 6. Copy latest tracked source
-            echo "Extracting latest source..."
-
-            git archive origin/main | tar -x -C "$RELEASE_DIR"
-
+            # 1. Verify uploaded files
             cd "$RELEASE_DIR"
 
-            # 7. Create production environment
-            echo "Creating production environment..."
+            test -f package.json
+            test -f package-lock.json
 
+            echo "Source files verified"
+
+            # 2. Create production environment
             cat > .env <<EOF
             NEXT_PUBLIC_SITE_URL=https://thebizfrontier.com
             NEXT_PUBLIC_API_URL=https://api.thebizfrontier.com
@@ -88,57 +126,74 @@ jobs:
 
             chmod 600 .env
 
-            # 8. Install exact dependencies
+            # 3. Install dependencies
             echo "Installing dependencies..."
 
             npm ci
 
-            # 9. Production build
+            # 4. Production build
             echo "Building Next.js application..."
 
             npm run build
 
-            # 10. Verify build output
+            # 5. Verify build output
             test -s .next/BUILD_ID
             test -d .next/static
 
             echo "Build verification successful"
 
-            # 11. Preserve previous deployment
+            # 6. Preserve previous release
             PREVIOUS_RELEASE=""
 
             if [ -L "$APP_DIR/current" ]; then
               PREVIOUS_RELEASE="$(readlink -f "$APP_DIR/current")"
             fi
 
-            # 12. Activate new release
+            # 7. Activate new release
             echo "Activating new release..."
 
             ln -sfn "$RELEASE_DIR" "$APP_DIR/current-new"
             mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
 
-            cd "$APP_DIR/current"
-
-            # 13. Restart only this project's PM2 process
-            echo "Restarting PM2 application..."
+            # 8. Restart PM2
+            echo "Restarting application..."
 
             if pm2 describe "$APP_NAME" >/dev/null 2>&1; then
               pm2 delete "$APP_NAME"
             fi
 
-            pm2 start npm \
+            if ! pm2 start npm \
               --name "$APP_NAME" \
               --cwd "$APP_DIR/current" \
-              -- run start -- -p "$APP_PORT" -H 0.0.0.0
+              -- run start -- -p "$APP_PORT" -H 0.0.0.0; then
+
+              echo "PM2 startup failed"
+
+              if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
+
+                ln -sfn "$PREVIOUS_RELEASE" "$APP_DIR/current-new"
+                mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
+
+                pm2 start npm \
+                  --name "$APP_NAME" \
+                  --cwd "$APP_DIR/current" \
+                  -- run start -- -p "$APP_PORT" -H 0.0.0.0 || true
+
+                pm2 save || true
+              fi
+
+              exit 1
+            fi
 
             pm2 save
 
-            # 14. Health check
+            # 9. Health check
             echo "Checking application health..."
 
             SUCCESS=0
 
             for i in $(seq 1 30); do
+
               if curl -fsS "http://127.0.0.1:$APP_PORT/" >/dev/null; then
                 SUCCESS=1
                 break
@@ -147,16 +202,16 @@ jobs:
               sleep 3
             done
 
-            # 15. Rollback if health check fails
+            # 10. Rollback if health check fails
             if [ "$SUCCESS" -ne 1 ]; then
 
-              echo "Deployment health check failed!"
+              echo "Health check failed!"
 
               pm2 delete "$APP_NAME" || true
 
               if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
 
-                echo "Rolling back to previous release..."
+                echo "Restoring previous release..."
 
                 ln -sfn "$PREVIOUS_RELEASE" "$APP_DIR/current-new"
                 mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
@@ -169,20 +224,20 @@ jobs:
                 pm2 save
 
               else
-                echo "No previous release available for rollback!"
+                echo "No previous release available!"
               fi
 
               exit 1
             fi
 
-            # 16. Deployment successful
+            # 11. Deployment successful
             echo "======================================"
             echo "DEPLOYMENT SUCCESSFUL"
             echo "======================================"
 
             echo "Website: https://thebizfrontier.com"
             echo "Release: $RELEASE_ID"
-            echo "PM2 Process: $APP_NAME"
+            echo "PM2: $APP_NAME"
             echo "Port: $APP_PORT"
 
             echo "======================================"
