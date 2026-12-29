@@ -34,31 +34,51 @@ jobs:
           script: |
             set -Eeuo pipefail
 
+            trap 'echo "DEPLOYMENT FAILED at line $LINENO: $BASH_COMMAND"' ERR
+
             APP_DIR="/var/www/the-biz-frontier/frontend"
             APP_NAME="us-times-frontend"
             APP_PORT="3062"
+
             RELEASE_ID="$(date +%Y%m%d%H%M%S)"
             RELEASE_DIR="$APP_DIR/releases/$RELEASE_ID"
 
-            echo "Starting The Biz Frontier deployment"
+            echo "======================================"
+            echo "Starting The Biz Frontier Deployment"
+            echo "======================================"
 
-            # Verify project directory
+            # 1. Verify application directory
             test -d "$APP_DIR"
             cd "$APP_DIR"
 
-            # Verify expected project files
-            test -f package.json
-            test -f package-lock.json
+            # 2. Verify Git repository
+            git rev-parse --is-inside-work-tree
 
-            # Create isolated release directory
+            # 3. Fetch latest source from GitHub
+            echo "Fetching latest source..."
+
+            git fetch origin main
+
+            git rev-parse --verify origin/main
+
+            # 4. Verify required project files
+            git cat-file -e origin/main:package.json
+            git cat-file -e origin/main:package-lock.json
+
+            # 5. Create isolated release directory
+            mkdir -p "$APP_DIR/releases"
             mkdir -p "$RELEASE_DIR"
 
-            # Copy tracked source into release directory
+            # 6. Copy latest tracked source
+            echo "Extracting latest source..."
+
             git archive origin/main | tar -x -C "$RELEASE_DIR"
 
             cd "$RELEASE_DIR"
 
-            # Create production environment
+            # 7. Create production environment
+            echo "Creating production environment..."
+
             cat > .env <<EOF
             NEXT_PUBLIC_SITE_URL=https://thebizfrontier.com
             NEXT_PUBLIC_API_URL=https://api.thebizfrontier.com
@@ -68,31 +88,40 @@ jobs:
 
             chmod 600 .env
 
-            # Install exact dependencies
+            # 8. Install exact dependencies
+            echo "Installing dependencies..."
+
             npm ci
 
-            # Production build
+            # 9. Production build
+            echo "Building Next.js application..."
+
             npm run build
 
-            # Verify build output
+            # 10. Verify build output
             test -s .next/BUILD_ID
             test -d .next/static
 
             echo "Build verification successful"
 
-            # Preserve previous deployment
+            # 11. Preserve previous deployment
             PREVIOUS_RELEASE=""
+
             if [ -L "$APP_DIR/current" ]; then
               PREVIOUS_RELEASE="$(readlink -f "$APP_DIR/current")"
             fi
 
-            # Activate new release
+            # 12. Activate new release
+            echo "Activating new release..."
+
             ln -sfn "$RELEASE_DIR" "$APP_DIR/current-new"
             mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
 
             cd "$APP_DIR/current"
 
-            # Restart only this project's PM2 process
+            # 13. Restart only this project's PM2 process
+            echo "Restarting PM2 application..."
+
             if pm2 describe "$APP_NAME" >/dev/null 2>&1; then
               pm2 delete "$APP_NAME"
             fi
@@ -104,7 +133,9 @@ jobs:
 
             pm2 save
 
-            # Health check
+            # 14. Health check
+            echo "Checking application health..."
+
             SUCCESS=0
 
             for i in $(seq 1 30); do
@@ -112,16 +143,21 @@ jobs:
                 SUCCESS=1
                 break
               fi
+
               sleep 3
             done
 
-            # Rollback if health check fails
+            # 15. Rollback if health check fails
             if [ "$SUCCESS" -ne 1 ]; then
-              echo "Deployment health check failed"
+
+              echo "Deployment health check failed!"
 
               pm2 delete "$APP_NAME" || true
 
               if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
+
+                echo "Rolling back to previous release..."
+
                 ln -sfn "$PREVIOUS_RELEASE" "$APP_DIR/current-new"
                 mv -Tf "$APP_DIR/current-new" "$APP_DIR/current"
 
@@ -131,11 +167,22 @@ jobs:
                   -- run start -- -p "$APP_PORT" -H 0.0.0.0
 
                 pm2 save
+
+              else
+                echo "No previous release available for rollback!"
               fi
 
               exit 1
             fi
 
-            echo "Deployment successful"
+            # 16. Deployment successful
+            echo "======================================"
+            echo "DEPLOYMENT SUCCESSFUL"
+            echo "======================================"
+
             echo "Website: https://thebizfrontier.com"
             echo "Release: $RELEASE_ID"
+            echo "PM2 Process: $APP_NAME"
+            echo "Port: $APP_PORT"
+
+            echo "======================================"
